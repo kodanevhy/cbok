@@ -9,7 +9,7 @@ from cbok.cmd import main as cmd_main
 
 
 class SourceBranchGuardTest(unittest.TestCase):
-    def test_cmd_main_import_does_not_require_requests(self):
+    def test_cmd_main_import_does_not_require_cli_only_dependencies(self):
         script = textwrap.dedent(
             """
             import importlib.abc
@@ -17,8 +17,8 @@ class SourceBranchGuardTest(unittest.TestCase):
 
             class BlockRequests(importlib.abc.MetaPathFinder):
                 def find_spec(self, fullname, path=None, target=None):
-                    if fullname == "requests" or fullname.startswith("requests."):
-                        raise ImportError("blocked requests")
+                    if fullname in ("requests", "prettytable") or fullname.startswith("requests."):
+                        raise ImportError("blocked CLI dependency")
                     return None
 
             sys.meta_path.insert(0, BlockRequests())
@@ -121,6 +121,63 @@ class SourceBranchGuardTest(unittest.TestCase):
         self.assertNotIn("git fetch origin", message)
         self.assertNotIn("git rebase origin/master", message)
         self.assertIn("Remember to upgrade", message)
+
+    def test_git_failure_reports_actual_error_without_upgrade_advice(self):
+        problem = "You have not agreed to the Xcode license agreements."
+        for stdout in ("", "master\n"):
+            with self.subTest(stdout=stdout):
+                def runner(*_args, **_kwargs):
+                    return self.completed(stdout=stdout, stderr=problem, returncode=69)
+
+                err = io.StringIO()
+                with self.assertRaises(SystemExit) as exited:
+                    cmd_main._ensure_source_branch_is_master(
+                        project_root="/repo/cbok", runner=runner, stderr=err,
+                    )
+
+                self.assertEqual(1, exited.exception.code)
+                self.assertEqual(problem + "\n", err.getvalue())
+
+    def test_git_failure_preserves_error_written_to_stdout(self):
+        problem = "fatal: not a git repository"
+
+        def runner(*_args, **_kwargs):
+            return self.completed(stdout=problem, returncode=128)
+
+        err = io.StringIO()
+        with self.assertRaises(SystemExit):
+            cmd_main._ensure_source_branch_is_master(
+                project_root="/repo/cbok", runner=runner, stderr=err,
+            )
+
+        self.assertEqual(problem + "\n", err.getvalue())
+
+    def test_git_failure_without_diagnostics_reports_failed_query_and_exit_code(self):
+        def runner(*_args, **_kwargs):
+            return self.completed(returncode=128)
+
+        err = io.StringIO()
+        with self.assertRaises(SystemExit):
+            cmd_main._ensure_source_branch_is_master(
+                project_root="/repo/cbok", runner=runner, stderr=err,
+            )
+
+        self.assertIn("git branch --show-current", err.getvalue())
+        self.assertIn("128", err.getvalue())
+        self.assertNotIn("upgrade", err.getvalue())
+
+    def test_detached_head_is_confirmed_only_after_successful_git_query(self):
+        def runner(*_args, **_kwargs):
+            return self.completed()
+
+        err = io.StringIO()
+        with self.assertRaises(SystemExit):
+            cmd_main._ensure_source_branch_is_master(
+                project_root="/repo/cbok", runner=runner, stderr=err,
+            )
+
+        self.assertIn("detached HEAD", err.getvalue())
+        self.assertIn("cbok upgrade", err.getvalue())
 
 
 if __name__ == "__main__":

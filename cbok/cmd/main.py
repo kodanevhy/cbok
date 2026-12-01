@@ -5,6 +5,8 @@ import sys
 
 import django
 
+from cbok.cmd import output
+
 
 def _project_root():
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -77,10 +79,17 @@ def _ensure_source_branch_is_master(project_root=None, runner=subprocess.run, st
         )
 
     result = _git("branch", "--show-current")
-    branch = (result.stdout or "").strip() if result.returncode == 0 else ""
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip() or (result.stdout or "").strip()
+        output.fail(
+            detail or "git branch --show-current failed (exit code %s)" % result.returncode,
+            stderr=stderr,
+        )
+
+    branch = (result.stdout or "").strip()
     if branch != "master":
-        current = branch or "detached HEAD or unknown"
-        stderr.write(
+        current = branch or "detached HEAD"
+        output.fail(
             "cbok: refusing to run because the editable source checkout is not on master.\n"
             "source: %s\n"
             "current branch: %s\n"
@@ -90,12 +99,9 @@ def _ensure_source_branch_is_master(project_root=None, runner=subprocess.run, st
             "  cbok upgrade\n"
             "\n"
             "Remember to upgrade before running cbok again.\n"
-            % (project_root, current)
+            % (project_root, current),
+            stderr=stderr,
         )
-        detail = (result.stderr or "").strip()
-        if result.returncode != 0 and detail:
-            stderr.write("\ngit error: %s\n" % detail)
-        sys.exit(1)
 
 
 def setup_logging_level(debug=False):
@@ -122,7 +128,6 @@ def main():
     from cbok.cmd import foundation
     from cbok.cmd import zsv
     from cbok.cmd.base import BaseCommand
-    from cbok.cmd import output
     from cbok import utils as cbok_utils
 
     LOG = logging.getLogger(__name__)
