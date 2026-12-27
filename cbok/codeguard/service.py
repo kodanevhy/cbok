@@ -8,8 +8,10 @@ import sys
 import time
 import webbrowser
 
+from django import db
+
 from cbok import exception, utils
-from cbok.codeguard import source, watch
+from cbok.codeguard import source, storage, watch
 
 
 DEFAULT_PROJECTS = ("zvf/zsvirt", "zvf/zsvirt-utility")
@@ -50,6 +52,8 @@ def _summary(data, path):
     print(f"{data['generated_at']} · 共 {data['total']} 个 MR，跳过本人 {data['skipped']} 个，"
           f"Git 命中 {len(data['items'])} 个")
     if data.get("ai_mode"):
+        if "ai_analyzed" in data:
+            print(f"本轮调用 Codex {data['ai_analyzed']} 次，复用 {data['ai_reused']} 条评审")
         reviews = len(watch.review_items(data))
         clear = sum(1 for item in data["items"] if item.get("ai", {}).get("verdict") == "clear")
         print(f"AI 建议参与评审 {reviews} 个，待确认 {len(data['items']) - reviews - clear} 个，未发现问题 {clear} 个")
@@ -69,20 +73,38 @@ def _open(path):
 def report(*, out=None, replay=False, open_report=False):
     state = _folder(out) / ("replay.json" if replay else "live.json")
     path = state.with_suffix(".html")
-    if not state.is_file() or not path.is_file():
+    try:
+        data = storage.load(state)
+    except db.Error:
+        if not state.is_file() or not path.is_file():
+            raise
+        print("数据库不可用，正在读取本地导出，内容可能过期。", file=sys.stderr)
+        data = json.loads(state.read_text(encoding="utf-8"))
+    else:
+        if data:
+            watch.save(state.parent, data)
+    if not data:
         command = "replay" if replay else "scan"
         raise FileNotFoundError(f"未找到报告，请先运行 cbok codeguard {command}")
-    _summary(json.loads(state.read_text(encoding="utf-8")), path)
+    _summary(data, path)
     if open_report:
         _open(path)
     return 0
 
 
+def feedback(review_id, status, out=None):
+    state = storage.feedback(_folder(out), review_id, status)
+    print(f"已保存评审 #{review_id} 的反馈 · {status}")
+    return report(out=state.parent, replay=state.stem == "replay")
+
+
 def _scan(client, root, state, projects, replay, emails, refresh, ai, send_notifications):
-    previous = json.loads(state.read_text(encoding="utf-8")) if state.exists() else {}
+    db.close_old_connections()
+    previous = storage.load(state)
     print("正在扫描 " + "、".join(projects), flush=True)
     data = watch.scan(client, root=root, projects=projects, previous=previous,
                       replay=replay, emails=emails, refresh=refresh, ai=ai)
+    scan = storage.begin(state, data, refresh=refresh and ai)
     watch.save(state.parent, data)
     failed = bool(data["warnings"])
     if ai:
@@ -91,6 +113,8 @@ def _scan(client, root, state, projects, replay, emails, refresh, ai, send_notif
                 print(f"Codex 正在分析 {item['project']} !{item['iid']}", flush=True)
                 item.pop("ai_error", None)
                 watch.summarize(client, item)
+                storage.result(scan, item)
+                data["ai_analyzed"] = scan.ai_analyzed
                 watch.save(state.parent, data)
             if item.get("ai_error"):
                 failed = True
@@ -107,6 +131,7 @@ def _scan(client, root, state, projects, replay, emails, refresh, ai, send_notif
             print(f"系统提醒未送达，下次监听时重试。{exc}", file=sys.stderr)
             failed = True
         else:
+            storage.delivered(alerts)
             watch.mark_notified(data, alerts)
             watch.save(state.parent, data)
     return int(failed)
@@ -143,6 +168,10 @@ def run(*, projects=None, refs=(), emails=None, out=None, refresh=False, open_re
                     _open(state.with_suffix(".html"))
                 if interval is None:
                     return status
+            except db.Error as exc:
+                if interval is None:
+                    raise
+                print(f"本轮数据库操作失败（{type(exc).__name__}），下轮重试。", file=sys.stderr)
             except (RuntimeError, OSError, ValueError, KeyError) as exc:
                 if interval is None:
                     raise

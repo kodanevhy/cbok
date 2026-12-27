@@ -105,7 +105,7 @@ def scan(client, *, root, projects, previous, replay=(), emails=(), refresh=Fals
         raise RuntimeError("GitLab 没有返回邮箱，请使用 --email 指定 Git 作者邮箱")
     mode = "replay" if replay else "live"
     data = dict(mode=mode, ai_mode=ai, user=me["username"], emails=addresses, projects=projects, total=0,
-                jira_url=getattr(client, "jira_url", ""), skipped=0, warnings=[], items=[], checked={})
+                jira_url=getattr(client, "jira_url", ""), skipped=0, warnings=[], items=[], checked={}, catalog={})
     if any(previous.get(k) != data[k] for k in ("user", "mode", "emails")):
         previous = {}
     data["seen_direct"] = dict(previous.get("seen_direct", {}))
@@ -127,8 +127,7 @@ def scan(client, *, root, projects, previous, replay=(), emails=(), refresh=Fals
                     continue
                 if not replay and not refresh and previous.get("checked", {}).get(key) == _stamp(row):
                     data["checked"][key] = _stamp(row)
-                    if not last:
-                        continue
+                    mr = row
                     item = last.copy()
                 else:
                     mr = source.get_changes(client, project, row["iid"])
@@ -142,9 +141,9 @@ def scan(client, *, root, projects, previous, replay=(), emails=(), refresh=Fals
                     data["warnings"].extend(f"{key} · {msg}" for msg in warnings)
                     if not warnings:
                         data["checked"][key] = _stamp(mr)
-                    if not item["hits"]:
-                        continue
-                _record(data, key, item, last, refresh)
+                data["catalog"][key] = dict(title=mr["title"], web_url=mr["web_url"], author=mr["author"]["username"])
+                if item.get("hits"):
+                    _record(data, key, item, last, refresh)
             except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
                 data["checked"].pop(key, None)
                 data["warnings"].append(f"{key} · {exc}")

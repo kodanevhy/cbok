@@ -42,6 +42,35 @@ class Tags(HTMLParser):
 
 
 class ReportTest(unittest.TestCase):
+    def test_scan_shows_new_and_reused_counts_together_even_without_new_calls(self):
+        report_html = page([], ai_analyzed=0, ai_reused=7)
+        self.assertIn("AI 本轮新分析 0 个，复用 7 个", report_html)
+        for kwargs in ({}, {"ai_reused": 7}, {"ai_analyzed": 0},
+                       {"ai_analyzed": True, "ai_reused": 7}, {"ai_analyzed": 0, "ai_reused": "7"}):
+            self.assertNotIn("AI 本轮", page([], **kwargs))
+
+    def test_feedback_uses_persisted_review_id_and_shows_current_status_in_chinese(self):
+        for verdict, status, label in (("review", "confirmed", "已确认问题"),
+                                       ("uncertain", "false-positive", "误报"),
+                                       ("clear", "fixed", "已修复")):
+            item = mr(7, review_id=42, ai=decision(verdict, "分析结果"), feedback=status)
+            report_html = page([item], ai_mode=True)
+            self.assertIn(f"评审 #42 · {label}", report_html)
+            self.assertIn(f"cbok codeguard feedback 42 {status}", report_html)
+            self.assertNotIn("cbok codeguard feedback 7 ", report_html)
+        fresh = mr(review_id=42, ai=decision("review", "需要核对"))
+        self.assertIn("评审 #42", page([fresh]))
+        self.assertNotIn("<script>", page([{**fresh, "feedback": "<script>"}]))
+
+    def test_feedback_requires_valid_id_and_successful_verdict(self):
+        ai = decision("review", "可能回归")
+        items = [mr(review_id=value, ai=ai) for value in (None, 0, -1, True, "42")]
+        items.extend([mr(review_id=42), mr(review_id=42, ai=ai, ai_error="分析失败"),
+                      mr(review_id=42, ai=decision("unknown", "未知"))])
+        report_html = page(items, ai_mode=True)
+        self.assertNotIn("评审 #", report_html)
+        self.assertNotIn("cbok codeguard feedback", report_html)
+
     def test_ai_mode_defaults_to_concrete_issues_even_for_indirect_hits(self):
         items = [mr(1, ai=decision("clear", "保留了头部空间")),
                  mr(2, ai=decision("uncertain", "缺少外层调用")),

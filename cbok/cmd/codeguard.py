@@ -2,9 +2,11 @@
 
 import sys
 
+from django import db
+
 from cbok import exception
 from cbok.cmd import args, base, output
-from cbok.codeguard import service
+from cbok.codeguard import models, service
 
 
 def _report_options(method):
@@ -24,6 +26,8 @@ def _invoke(action, **kwargs):
     except KeyboardInterrupt:
         print("已停止。")
         return 0
+    except db.Error as exc:
+        output.fail(f"CodeGuard 数据库操作失败（{type(exc).__name__}），请检查 CBoK 数据库和 codeguard 表迁移。")
     except (exception.CBoKException, RuntimeError, OSError, ValueError, KeyError) as exc:
         output.fail(str(exc))
 
@@ -58,7 +62,15 @@ class CodeGuardCommands(base.BaseCommand):
         return _invoke(service.run, refs=refs, emails=email, out=out, refresh=refresh,
                        open_report=open_report, git_only=git_only)
 
-    @args.action_description("View the last local CodeGuard report offline")
+    @args.action_description("Record human feedback on one CodeGuard review")
+    @args.args("--out", help="Report directory for this inbox")
+    @args.args("status", choices=models.Feedback.Status.values, help="Human assessment")
+    @args.args("review_id", type=int, help="Review number shown in the report")
+    def feedback(self, review_id, status, out=None):
+        """Save a user assessment against the exact reviewed version."""
+        return _invoke(service.feedback, review_id=review_id, status=status, out=out)
+
+    @args.action_description("View the latest CodeGuard report without calling GitLab or Codex")
     @_report_options
     @args.args("--replay", action="store_true", help="Show the historical replay report")
     def report(self, out=None, replay=False, open_report=False):

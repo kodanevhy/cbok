@@ -8,6 +8,7 @@ import urllib.parse
 LABEL = {"direct": "直接改动", "related": "同一函数", "link": "符号链接"}
 ORDER = {"direct": 0, "related": 1, "link": 2}
 VERDICTS = {"review": "需要你看", "uncertain": "待确认", "clear": "未发现问题"}
+FEEDBACK = {"confirmed": "已确认问题", "false-positive": "误报", "fixed": "已修复"}
 
 
 def _time(value):
@@ -45,6 +46,19 @@ def _summaries(jira, issues):
 def _verdict(item):
     verdict = (item.get("ai") or {}).get("verdict")
     return verdict if verdict in VERDICTS and not item.get("ai_error") else "uncertain"
+
+
+def _feedback(item):
+    review_id = item.get("review_id")
+    if type(review_id) is not int or review_id <= 0 or item.get("ai_error"):
+        return ""
+    if (item.get("ai") or {}).get("verdict") not in VERDICTS:
+        return ""
+    status = FEEDBACK.get(item.get("feedback"))
+    summary = f"评审 #{review_id}" + (f" · {status}" if status else "")
+    commands = "".join(f"<li>{label}　<code>cbok codeguard feedback {review_id} {key}</code></li>"
+                       for key, label in FEEDBACK.items())
+    return f'<details class="muted"><summary>{summary} · 反馈命令</summary><ul>{commands}</ul></details>'
 
 
 def _reason(item, group):
@@ -134,7 +148,7 @@ def _card(item, jira, group):
     <code>→ {html.escape(item['target_branch'])}</code>{tickets}
     <time>{_time(item.get('updated_at'))}</time></div>
     {_reason(item, group)}{_summaries(jira, item.get('issues'))}
-    {_analysis(item, group)}{evidence}</article>"""
+    {_analysis(item, group)}{_feedback(item)}{evidence}</article>"""
 
 
 def render(data: dict) -> str:
@@ -166,6 +180,10 @@ def render(data: dict) -> str:
         empty = "扫描未完成，暂时无法确认结果" if warning else "本次扫描没有命中你的代码"
         cards = f'<div class="empty">{empty}</div>'
     mode = "历史回放" if data["mode"] == "replay" else "未合并 MR"
+    analyzed, reused = data.get("ai_analyzed"), data.get("ai_reused")
+    usage = ""
+    if type(analyzed) is int and type(reused) is int:
+        usage = f"<span>AI 本轮新分析 {analyzed} 个，复用 {reused} 个</span>"
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -182,7 +200,7 @@ def render(data: dict) -> str:
 <time>{_time(data["generated_at"])}</time></div></header>
 <main><h1>评审收件箱</h1>
 <div class="row muted"><span>扫描 {int(data["total"])} 个 MR，跳过本人 {int(data["skipped"])} 个</span>
-<code>{html.escape(" · ".join(data["projects"]))}</code></div>
+{usage}<code>{html.escape(" · ".join(data["projects"]))}</code></div>
 {warning}<section class="inbox" aria-label="筛选评审">{filters}{cards}</section>
 </main></body></html>"""
 

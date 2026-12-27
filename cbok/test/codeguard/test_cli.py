@@ -8,26 +8,29 @@ import unittest
 from unittest import mock
 
 from django import apps
+from django import db
 
 from cbok import utils
-from cbok.test import django_setup
+from cbok.codeguard import watch
+from cbok.test.codeguard import database
 from cbok.test.codeguard import test_watch as fixtures
 
 
 class AppTest(unittest.TestCase):
     def test_django_registration_and_catalog_do_not_need_a_checkout(self):
-        django_setup.setup_django_for_tests()
+        self.enterContext(database.isolated())
         self.assertTrue(apps.apps.is_installed("cbok.codeguard"))
         self.assertIn("codeguard", utils.applications())
         from cbok.cmd import base, codeguard
         with mock.patch.object(utils, "locate_project_path", side_effect=AssertionError):
             groups = utils.discover_command_groups({"codeguard": codeguard.CodeGuardCommands}, base.BaseCommand)
         names = {name for _, _, commands in groups for name, _ in commands}
-        self.assertEqual({"scan", "watch", "replay", "report"}, names)
+        self.assertEqual({"scan", "watch", "replay", "report", "feedback"}, names)
 
 
 class CliTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(database.isolated())
         from cbok.cmd import codeguard
         from cbok.codeguard import analysis, service, source
 
@@ -59,18 +62,26 @@ class CliTest(unittest.TestCase):
         self.browser.assert_called_once_with((self.out / "live.html").as_uri())
         self.assertEqual(0, (self.out / "live.json").stat().st_mode & 0o077)
         self.notify.assert_not_called()
+        (self.out / "live.json").unlink()
         for _ in range(2):
             self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT], notify=True))
         self.notify.assert_called_once()
         self.analyze.assert_called_once()
         self.assertEqual([2], [a["iid"] for a in self.notify.call_args.args[0]])
 
-    def test_git_only_and_legacy_summary_do_not_suppress_initial_ai_check(self):
+    def test_git_only_does_not_suppress_initial_ai_check(self):
         self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT], git_only=True))
         self.analyze.assert_not_called()
-        previous = self.state()
+        self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT], notify=True))
+        self.notify.assert_called_once()
+        self.assertEqual(fixtures.REVIEW, self.state()["items"][0]["ai"])
+
+    def test_legacy_json_summary_without_verdict_is_reanalyzed_on_first_scan(self):
+        previous = watch.scan(self.client, root=self.root, projects=[fixtures.PROJECT], previous={})
         previous["items"][0]["ai"] = dict(history="old", impact="old", checks=["old"])
+        self.out.mkdir(parents=True)
         (self.out / "live.json").write_text(json.dumps(previous))
+        self.client.details.clear()
         self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT], notify=True))
         self.notify.assert_called_once()
         self.assertEqual(fixtures.REVIEW, self.state()["items"][0]["ai"])
@@ -135,6 +146,28 @@ class CliTest(unittest.TestCase):
         self.assertEqual([[2], [3]], [[item["iid"] for item in call.args[0]] for call in self.notify.call_args_list])
         self.assertNotIn("ai_error", self.state()["items"][1])
 
+    def test_return_to_an_already_notified_head_never_realerts(self):
+        for head in (fixtures.HEAD, "d" * 40, fixtures.HEAD, fixtures.HEAD):
+            self.zdev.return_value = fixtures.GitLab([fixtures.mr(2, head=head)])
+            self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT], notify=True))
+        self.assertEqual(2, self.notify.call_count)
+        self.assertEqual(2, self.analyze.call_count)
+
+    def test_failed_refresh_keeps_prior_evidence_but_retries_before_alerting(self):
+        from cbok.codeguard import models
+        self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT]))
+        review_id = self.state()["items"][0]["review_id"]
+        self.analyze.side_effect = [RuntimeError("超时"), fixtures.REVIEW]
+        self.assertEqual(1, self.cmd.scan(project=[fixtures.PROJECT], refresh=True, notify=True))
+        self.assertEqual(fixtures.REVIEW, models.Review.objects.get(pk=review_id).ai)
+        self.assertEqual(0, self.cmd.report())
+        self.assertIn("ai_error", self.state()["items"][0])
+        self.assertNotIn("ai", self.state()["items"][0])
+        self.notify.assert_not_called()
+        self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT], notify=True))
+        self.notify.assert_called_once()
+        self.assertEqual(3, self.analyze.call_count)
+
     def test_replay_and_offline_report_use_separate_state(self):
         self.assertEqual(0, self.cmd.replay(refs=[fixtures.PROJECT + "!2"]))
         self.assertFalse((self.out / "live.json").exists())
@@ -145,6 +178,32 @@ class CliTest(unittest.TestCase):
         self.assertEqual(0, self.cmd.report(replay=True, open_report=True))
         self.zdev.assert_not_called()
         self.browser.assert_called_once_with((self.out / "replay.html").as_uri())
+
+    def test_feedback_and_report_recover_from_db_without_reinvoking_codex(self):
+        self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT]))
+        self.assertEqual((1, 0), (self.state()["ai_analyzed"], self.state()["ai_reused"]))
+        review_id = self.state()["items"][0]["review_id"]
+        self.assertEqual(0, self.cmd.feedback(review_id, "confirmed"))
+        for ext in ("json", "html"):
+            (self.out / f"live.{ext}").unlink()
+        self.assertEqual(0, self.cmd.report())
+        self.assertEqual("confirmed", self.state()["items"][0]["feedback"])
+        self.assertIn("已确认问题", (self.out / "live.html").read_text())
+        self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT]))
+        self.assertEqual((0, 1), (self.state()["ai_analyzed"], self.state()["ai_reused"]))
+        self.analyze.assert_called_once()
+        self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT], refresh=True))
+        self.assertEqual(2, self.analyze.call_count)
+        self.assertEqual("confirmed", self.state()["items"][0]["feedback"])
+
+    def test_database_outage_allows_reading_exports_but_never_sends_untracked_alerts(self):
+        self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT]))
+        with mock.patch.object(self.service.storage, "load", side_effect=db.OperationalError("offline")):
+            self.assertEqual(0, self.cmd.report())
+            self.assertIn("本地", self.stderr.getvalue())
+            with self.assertRaises(SystemExit):
+                self.cmd.scan(project=[fixtures.PROJECT], notify=True)
+            self.notify.assert_not_called()
 
     def test_invalid_inputs_fail_before_any_api_access(self):
         for method, kwargs in [(self.cmd.scan, dict(project=["a/.."])),
