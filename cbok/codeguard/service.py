@@ -52,8 +52,6 @@ def _summary(data, path):
     print(f"{data['generated_at']} · 共 {data['total']} 个 MR，跳过本人 {data['skipped']} 个，"
           f"Git 命中 {len(data['items'])} 个")
     if data.get("ai_mode"):
-        if "ai_analyzed" in data:
-            print(f"本轮调用 Codex {data['ai_analyzed']} 次，复用 {data['ai_reused']} 条评审")
         reviews = len(watch.review_items(data))
         clear = sum(1 for item in data["items"] if item.get("ai", {}).get("verdict") == "clear")
         print(f"AI 建议参与评审 {reviews} 个，待确认 {len(data['items']) - reviews - clear} 个，未发现问题 {clear} 个")

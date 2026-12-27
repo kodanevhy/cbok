@@ -191,6 +191,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("已确认问题", (self.out / "live.html").read_text())
         self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT]))
         self.assertEqual((0, 1), (self.state()["ai_analyzed"], self.state()["ai_reused"]))
+        self.assertNotIn("本轮调用 Codex", self.stdout.getvalue())
         self.analyze.assert_called_once()
         self.assertEqual(0, self.cmd.scan(project=[fixtures.PROJECT], refresh=True))
         self.assertEqual(2, self.analyze.call_count)

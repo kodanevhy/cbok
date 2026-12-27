@@ -55,7 +55,7 @@ macOS 需要登录后自动监听时，可在个人 LaunchAgent 里用 `cbok` �
 - 实时和回放分别使用 `docs/cache/codeguard/` 下的 `live.json`、`replay.json` 和同名 HTML。首次读取各自的旧 JSON 时导入数据库。之后以数据库为准，删除导出文件后可用 `report` 重建。数据库不可用时仍可打开已有本地报告，扫描与提醒暂停。旧独立版只写文件，迁移后应停用。不同的 `--out` 目录对应独立收件箱，相对路径以工作区为准。
 - `codeguard_mr` 保存项目与 MR，`codeguard_hit` 保存命中行、原提交和代码片段，`codeguard_review` 按版本和证据保存评审，`codeguard_notification` 记录已提交到系统的提醒。数据库和报告均含内部代码，应限制访问权限。
 - `codeguard_feedback` 为每个评审编号保留一条人工判断，状态支持 `confirmed`（确认问题）、`false-positive`（误报）、`fixed`（已修复）。新版本使用新的评审编号。反馈仅写入 CBoK，不会评论或修改 MR。指定过 `--out` 时，反馈命令也应使用同一目录。
-- `codeguard_scan` 记录每轮扫描次数统计，报告显示本轮调用 Codex 的次数及复用的评审数。统计真实扫描时排除 `imported` 为真的迁移行，按 `mode` 区分实时和回放。每轮的 MR 总数包含重复出现的 MR，不能直接累加为去重数量。
+- `codeguard_scan` 保存每轮扫描记录。统计真实扫描时排除 `imported` 为真的迁移行，按 `mode` 区分实时和回放。每轮的 MR 总数包含重复出现的 MR，不能直接累加为去重数量。
 - 复用未变更的分析，每轮重试分析失败的条目。用 `--refresh` 重新检查全部改动及命中的 AI 结论。扫描不完整、AI 或提醒失败时单次命令返回非零，持续监听会输出错误并继续下一轮。
 
 # 服务端开发调试步骤

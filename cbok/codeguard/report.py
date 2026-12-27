@@ -180,10 +180,6 @@ def render(data: dict) -> str:
         empty = "扫描未完成，暂时无法确认结果" if warning else "本次扫描没有命中你的代码"
         cards = f'<div class="empty">{empty}</div>'
     mode = "历史回放" if data["mode"] == "replay" else "未合并 MR"
-    analyzed, reused = data.get("ai_analyzed"), data.get("ai_reused")
-    usage = ""
-    if type(analyzed) is int and type(reused) is int:
-        usage = f"<span>AI 本轮新分析 {analyzed} 个，复用 {reused} 个</span>"
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -200,7 +196,7 @@ def render(data: dict) -> str:
 <time>{_time(data["generated_at"])}</time></div></header>
 <main><h1>评审收件箱</h1>
 <div class="row muted"><span>扫描 {int(data["total"])} 个 MR，跳过本人 {int(data["skipped"])} 个</span>
-{usage}<code>{html.escape(" · ".join(data["projects"]))}</code></div>
+<code>{html.escape(" · ".join(data["projects"]))}</code></div>
 {warning}<section class="inbox" aria-label="筛选评审">{filters}{cards}</section>
 </main></body></html>"""
 

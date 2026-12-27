@@ -42,12 +42,8 @@ class Tags(HTMLParser):
 
 
 class ReportTest(unittest.TestCase):
-    def test_scan_shows_new_and_reused_counts_together_even_without_new_calls(self):
-        report_html = page([], ai_analyzed=0, ai_reused=7)
-        self.assertIn("AI 本轮新分析 0 个，复用 7 个", report_html)
-        for kwargs in ({}, {"ai_reused": 7}, {"ai_analyzed": 0},
-                       {"ai_analyzed": True, "ai_reused": 7}, {"ai_analyzed": 0, "ai_reused": "7"}):
-            self.assertNotIn("AI 本轮", page([], **kwargs))
+    def test_scan_counters_do_not_change_the_review_report(self):
+        self.assertEqual(page([]), page([], ai_analyzed=1, ai_reused=7))
 
     def test_feedback_uses_persisted_review_id_and_shows_current_status_in_chinese(self):
         for verdict, status, label in (("review", "confirmed", "已确认问题"),
