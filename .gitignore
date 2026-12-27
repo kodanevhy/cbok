@@ -19,6 +19,7 @@ cbok/bbx/openstack/shadowsocks2-linux
 cbok/bbx/proxy/shadowsocks2-linux
 cbok/bbx/proxy/shadowsocks2-macos-arm64
 cbok/*/migrations/
+!cbok/codeguard/migrations/
 cbok.conf
 review/*
 !review/README.md

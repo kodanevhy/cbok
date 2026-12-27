@@ -16,7 +16,7 @@ setuptools.setup(
     name="CBoK",
     version=_read_version(),
     packages=setuptools.find_packages(),
-    package_data={"cbok.bbx": ["manifest.json"]},
+    package_data={"cbok.bbx": ["manifest.json"], "cbok.codeguard": ["zdev.mjs"]},
     entry_points={
         'console_scripts': [
             'cbok=cbok.cmd.main:main',

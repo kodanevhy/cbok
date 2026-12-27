@@ -125,6 +125,7 @@ def main():
     from cbok import __version__
     from cbok.cmd import base
     from cbok.cmd import bbx
+    from cbok.cmd import codeguard
     from cbok.cmd import foundation
     from cbok.cmd import zsv
     from cbok.cmd.base import BaseCommand
@@ -135,6 +136,7 @@ def main():
     CATEGORIES = {
         "default": base.DefaultCommands,
         "bin": bbx.BinCommands,
+        "codeguard": codeguard.CodeGuardCommands,
         "openstack": bbx.OpenStackCommands,
         "foundation": foundation.FoundationCommands,
         "proxy": bbx.ProxyCommands,

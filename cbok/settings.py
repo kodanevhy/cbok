@@ -30,6 +30,7 @@ CBoK_APPS = [
     'cbok.user.apps.UserConfig',
     'cbok.alert.apps.AlertConfig',
     'cbok.notification.apps.NotificationConfig',
+    'cbok.codeguard.apps.CodeGuardConfig',
 ]
 INSTALLED_APPS = [
     'django.contrib.admin',
